@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
@@ -105,5 +106,52 @@ func TestRegisterAuthenticatesInlineAndFileKeys(t *testing.T) {
 		if result == nil || result.Principal != key {
 			t.Fatalf("authentication result for %q = %#v", key, result)
 		}
+	}
+}
+
+
+func TestReadAPIKeysFileMissingReturnsEmptyStore(t *testing.T) {
+	keys, err := ReadAPIKeysFile(filepath.Join(t.TempDir(), "missing.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(keys, []string{}) {
+		t.Fatalf("missing file keys = %#v, want empty slice", keys)
+	}
+}
+
+func TestWriteAPIKeysFileCreatesPrivateNormalizedStore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nested", "client-api-keys.json")
+	if err := WriteAPIKeysFile(path, []string{" first ", "", "second", "first"}); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := ReadAPIKeysFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"first", "second"}
+	if !reflect.DeepEqual(keys, want) {
+		t.Fatalf("written keys = %#v, want %#v", keys, want)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
+		t.Fatalf("file permissions = %04o, want 0600", info.Mode().Perm())
+	}
+}
+
+func TestWriteAPIKeysFileEmptyStoreIsJSONArray(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "client-api-keys.json")
+	if err := WriteAPIKeysFile(path, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "[]\n" {
+		t.Fatalf("empty store content = %q, want []", data)
 	}
 }

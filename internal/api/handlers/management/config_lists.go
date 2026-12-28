@@ -155,16 +155,27 @@ func (h *Handler) deleteFromStringList(c *gin.Context, targetOf func() *[]string
 }
 
 // api-keys
-func (h *Handler) GetAPIKeys(c *gin.Context) { c.JSON(200, gin.H{"api-keys": h.cfg.APIKeys}) }
+func (h *Handler) GetAPIKeys(c *gin.Context) {
+	h.getAPIKeys(c)
+}
 func (h *Handler) PutAPIKeys(c *gin.Context) {
+	if h.putAPIKeysFile(c) {
+		return
+	}
 	h.putStringList(c, func(v []string) {
 		h.cfg.APIKeys = append([]string(nil), v...)
 	}, nil)
 }
 func (h *Handler) PatchAPIKeys(c *gin.Context) {
+	if h.patchAPIKeysFile(c) {
+		return
+	}
 	h.patchStringList(c, func() *[]string { return &h.cfg.APIKeys }, func() {})
 }
 func (h *Handler) DeleteAPIKeys(c *gin.Context) {
+	if h.deleteAPIKeysFile(c) {
+		return
+	}
 	h.deleteFromStringList(c, func() *[]string { return &h.cfg.APIKeys }, func() {})
 }
 

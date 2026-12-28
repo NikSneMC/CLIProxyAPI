@@ -156,6 +156,8 @@ management:
 # Client authentication for the proxy API. These are not upstream provider keys.
 access:
   # API keys for authentication. Inline keys and file-backed keys are additive.
+  # When api-keys-file is set, /v0/management/api-keys reads and writes that file;
+  # inline api-keys remain static and are not part of that editable list.
   api-keys:
     - "your-api-key-1"
     - "your-api-key-2"
