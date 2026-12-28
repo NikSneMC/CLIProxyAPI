@@ -44,11 +44,14 @@ type Watcher struct {
 	watchedConfigInfo          os.FileInfo
 	watchedConfigDir           string
 	watchedAuthDir             string
+	watchedAPIKeysDir          string
 	config                     *config.Config
 	clientsMutex               sync.RWMutex
 	authRescanMu               sync.Mutex
 	configReloadMu             sync.Mutex
 	configReloadTimer          *time.Timer
+	apiKeysFileReloadMu        sync.Mutex
+	apiKeysFileReloadTimer     *time.Timer
 	configApplyMu              sync.Mutex // Serializes config file reloads so they apply in file order.
 	serverUpdateMu             sync.Mutex
 	serverUpdateTimer          *time.Timer
@@ -128,8 +131,9 @@ const (
 	// before deciding whether a Remove event indicates a real deletion.
 	replaceCheckDelay        = 50 * time.Millisecond
 	configReloadDebounce     = 150 * time.Millisecond
-	authRemoveDebounceWindow = 1 * time.Second
-	serverUpdateDebounce     = 1 * time.Second
+	authRemoveDebounceWindow   = 1 * time.Second
+	apiKeysFileReloadDebounce = 150 * time.Millisecond
+	serverUpdateDebounce       = 1 * time.Second
 )
 
 // NewWatcher creates a new file watcher instance
@@ -172,6 +176,7 @@ func (w *Watcher) Stop() error {
 	w.stopped.Store(true)
 	w.stopDispatch()
 	w.stopConfigReloadTimer()
+	w.stopAPIKeysFileReloadTimer()
 	w.stopServerUpdateTimer()
 	return w.watcher.Close()
 }
@@ -197,6 +202,7 @@ func (w *Watcher) SetConfig(cfg *config.Config) {
 	w.oldConfigYaml, _ = yaml.Marshal(cloned)
 	w.clientsMutex.Unlock()
 	w.syncAuthDirWatch()
+	w.syncAPIKeysFileWatch()
 }
 
 func (w *Watcher) currentAuthDirLocked() string {

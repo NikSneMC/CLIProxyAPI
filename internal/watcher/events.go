@@ -1,4 +1,4 @@
-// events.go implements fsnotify event handling for config and auth file changes.
+// events.go implements fsnotify event handling for config, auth and client API-key files.
 // It normalizes paths, debounces noisy events, and triggers reload/update logic.
 package watcher
 
@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	configaccess "github.com/router-for-me/CLIProxyAPI/v8/internal/access/config_access"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -73,12 +74,97 @@ func (w *Watcher) start(ctx context.Context) error {
 	w.watchedAuthDir = authDir
 	w.watchMu.Unlock()
 
+	w.syncAPIKeysFileWatch()
 	go w.processEvents(ctx)
 
 	w.reloadClients(true, nil, false)
 	return nil
 }
 
+
+func (w *Watcher) configuredAPIKeysFilePath() (string, bool, error) {
+	if w == nil {
+		return "", false, nil
+	}
+	w.clientsMutex.RLock()
+	cfg := w.config
+	w.clientsMutex.RUnlock()
+	if cfg == nil {
+		return "", false, nil
+	}
+	return configaccess.ConfiguredAPIKeysFilePath(&cfg.SDKConfig, w.configPath)
+}
+
+// syncAPIKeysFileWatch watches the containing directory rather than the file itself.
+// The key store uses atomic rename, which can invalidate a direct file watch.
+func (w *Watcher) syncAPIKeysFileWatch() {
+	if w == nil || w.watcher == nil || w.stopped.Load() {
+		return
+	}
+	w.watchMu.Lock()
+	started := w.started
+	w.watchMu.Unlock()
+	if !started {
+		return
+	}
+
+	path, configured, err := w.configuredAPIKeysFilePath()
+	if err != nil {
+		log.Errorf("failed to resolve client API keys file path: %v", err)
+		return
+	}
+	target := ""
+	if configured {
+		target = filepath.Dir(path)
+		if errMkdir := os.MkdirAll(target, 0700); errMkdir != nil {
+			log.Errorf("failed to create client API keys file directory %s: %v", target, errMkdir)
+			return
+		}
+	}
+
+	w.watchMu.Lock()
+	defer w.watchMu.Unlock()
+	if !w.started || w.stopped.Load() || w.watcher == nil {
+		return
+	}
+	oldWatched := strings.TrimSpace(w.watchedAPIKeysDir)
+	if oldWatched != "" && target != "" && w.sameNormalizedAuthPath(oldWatched, target) {
+		w.watchedAPIKeysDir = target
+		return
+	}
+	if target != "" && !w.isSharedWatchPathLocked(target) {
+		if errAdd := w.watcher.Add(target); errAdd != nil {
+			log.Errorf("failed to watch client API keys file directory %s: %v", target, errAdd)
+			return
+		}
+	}
+	if oldWatched != "" && !w.sameNormalizedAuthPath(oldWatched, target) && !w.isSharedWatchPathLocked(oldWatched) {
+		if errRemove := w.watcher.Remove(oldWatched); errRemove != nil {
+			log.Debugf("failed to remove previous client API keys directory watch %s: %v", oldWatched, errRemove)
+		}
+	}
+	w.watchedAPIKeysDir = target
+	if target != "" {
+		log.Debugf("watching client API keys file directory: %s", target)
+	}
+}
+
+func (w *Watcher) isSharedWatchPathLocked(path string) bool {
+	return w.sameNormalizedAuthPath(path, w.watchedConfigDir) ||
+		w.sameNormalizedAuthPath(path, w.watchedAuthDir)
+}
+
+func (w *Watcher) isAPIKeysFileEventPath(normalizedName string, op fsnotify.Op) bool {
+	apiKeysOps := fsnotify.Create | fsnotify.Write | fsnotify.Remove | fsnotify.Rename
+	if op&apiKeysOps == 0 {
+		return false
+	}
+	path, configured, err := w.configuredAPIKeysFilePath()
+	if err != nil || !configured {
+		return false
+	}
+	return w.sameNormalizedAuthPath(normalizedName, path)
+}
 func configSymlinkTarget(path string) (bool, string) {
 	linfo, errLstat := os.Lstat(path)
 	if errLstat != nil || linfo.Mode()&os.ModeSymlink == 0 {
@@ -180,7 +266,7 @@ func (w *Watcher) syncAuthDirWatch() {
 	if oldWatched == target {
 		return
 	}
-	if oldWatched != "" && !w.sameNormalizedAuthPath(oldWatched, w.watchedConfigDir) && !w.sameNormalizedAuthPath(oldWatched, w.configPath) && !w.sameNormalizedAuthPath(oldWatched, target) {
+	if oldWatched != "" && !w.sameNormalizedAuthPath(oldWatched, w.watchedConfigDir) && !w.sameNormalizedAuthPath(oldWatched, w.watchedAPIKeysDir) && !w.sameNormalizedAuthPath(oldWatched, w.configPath) && !w.sameNormalizedAuthPath(oldWatched, target) {
 		if errRemove := w.watcher.Remove(oldWatched); errRemove != nil {
 			log.Debugf("failed to remove previous auth directory watch %s: %v", oldWatched, errRemove)
 		}
@@ -202,6 +288,49 @@ func (w *Watcher) syncAuthDirWatch() {
 	log.Debugf("watching auth directory: %s", target)
 }
 
+
+func (w *Watcher) scheduleAPIKeysFileReload() {
+	if w == nil || w.stopped.Load() {
+		return
+	}
+	w.apiKeysFileReloadMu.Lock()
+	if w.apiKeysFileReloadTimer != nil {
+		w.apiKeysFileReloadTimer.Stop()
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(apiKeysFileReloadDebounce, func() {
+		w.apiKeysFileReloadMu.Lock()
+		if w.apiKeysFileReloadTimer == timer {
+			w.apiKeysFileReloadTimer = nil
+		}
+		w.apiKeysFileReloadMu.Unlock()
+		if w.stopped.Load() {
+			return
+		}
+		w.clientsMutex.RLock()
+		cfg := w.config
+		w.clientsMutex.RUnlock()
+		if cfg == nil {
+			return
+		}
+		log.Infof("client API keys file changed; refreshing access configuration")
+		w.triggerServerUpdate(cfg)
+	})
+	w.apiKeysFileReloadTimer = timer
+	w.apiKeysFileReloadMu.Unlock()
+}
+
+func (w *Watcher) stopAPIKeysFileReloadTimer() {
+	if w == nil {
+		return
+	}
+	w.apiKeysFileReloadMu.Lock()
+	if w.apiKeysFileReloadTimer != nil {
+		w.apiKeysFileReloadTimer.Stop()
+		w.apiKeysFileReloadTimer = nil
+	}
+	w.apiKeysFileReloadMu.Unlock()
+}
 func (w *Watcher) processEvents(ctx context.Context) {
 	for {
 		select {
@@ -222,9 +351,10 @@ func (w *Watcher) processEvents(ctx context.Context) {
 }
 
 func (w *Watcher) handleEvent(event fsnotify.Event) {
-	// Filter only relevant events: config file or auth-dir JSON files.
+	// Filter only relevant events: config file, client API-key store, or auth-dir JSON files.
 	configOps := fsnotify.Write | fsnotify.Create | fsnotify.Rename
 	normalizedName := w.normalizeAuthPath(event.Name)
+	isAPIKeysFile := w.isAPIKeysFileEventPath(normalizedName, event.Op)
 	normalizedConfigPath := w.normalizeAuthPath(w.configPath)
 	activeAuthDir := w.currentAuthDir()
 	isConfigPath := w.isConfigEventPath(normalizedName, normalizedConfigPath)
@@ -232,7 +362,7 @@ func (w *Watcher) handleEvent(event fsnotify.Event) {
 	isConfigRemove := isConfigPath && event.Op&fsnotify.Remove != 0
 	authOps := fsnotify.Create | fsnotify.Write | fsnotify.Remove | fsnotify.Rename
 	isAuthJSON := w.isPathInAuthDir(normalizedName, activeAuthDir) && strings.HasSuffix(normalizedName, ".json") && event.Op&authOps != 0
-	if !isConfigEvent && !isConfigRemove && !isAuthJSON {
+	if !isConfigEvent && !isConfigRemove && !isAuthJSON && !isAPIKeysFile {
 		if w.configSymlinkChangedInDir(normalizedName, event.Op) {
 			isConfigEvent = true
 		} else {
@@ -251,6 +381,12 @@ func (w *Watcher) handleEvent(event fsnotify.Event) {
 			log.Debugf("config file change details - operation: %s, timestamp: %s", event.Op.String(), now.Format("2006-01-02 15:04:05.000"))
 			w.scheduleConfigReload()
 		}
+		return
+	}
+
+	if isAPIKeysFile {
+		log.Infof("client API keys file changed, scheduling access configuration reload: %s", event.Name)
+		w.scheduleAPIKeysFileReload()
 		return
 	}
 
