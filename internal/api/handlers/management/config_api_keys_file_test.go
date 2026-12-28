@@ -143,6 +143,10 @@ func TestConfigV8APIKeysConfigPathUsesExternalStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	configBytes, err = os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	h := &Handler{cfg: cfg, configFilePath: configPath}
 	reloads := make(chan *config.Config, 1)
 	h.SetConfigReloadHook(func(_ context.Context, next *config.Config) {
