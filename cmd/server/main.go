@@ -680,7 +680,10 @@ func run() (exitStatus int) {
 	}
 
 	// Register built-in access providers before constructing services.
-	configaccess.Register(&cfg.SDKConfig)
+	if _, errRegisterAccess := configaccess.Register(&cfg.SDKConfig, configFilePath); errRegisterAccess != nil {
+		logStartupErrorf("failed to register client API keys: %v", errRegisterAccess)
+		return 1
+	}
 	pluginHost.ApplyConfig(context.Background(), cfg)
 	if configLoadedFromHome && homePluginStatusReady {
 		errHomePluginLoad := homeplugins.MarkLoadResults(&homePluginSyncReport, pluginHost)
