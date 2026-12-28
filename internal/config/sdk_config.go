@@ -100,8 +100,12 @@ type SDKConfig struct {
 	// ClaudeCode configures Claude Code compatibility behavior.
 	ClaudeCode ClaudeCodeConfig `yaml:"claude-code" json:"claude-code"`
 
-	// APIKeys is a list of keys for authenticating clients to this proxy server.
+	// APIKeys is a list of inline keys for authenticating clients to this proxy server.
 	APIKeys []string `yaml:"api-keys" json:"api-keys"`
+
+	// APIKeysFile points to a JSON array of additional client API keys. Relative paths
+	// are resolved from the directory containing the main configuration file.
+	APIKeysFile string `yaml:"api-keys-file" json:"api-keys-file"`
 
 	// PassthroughHeaders controls whether upstream response headers are forwarded to downstream clients.
 	// Default is false (disabled).

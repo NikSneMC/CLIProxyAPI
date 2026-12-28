@@ -155,11 +155,13 @@ management:
 
 # Client authentication for the proxy API. These are not upstream provider keys.
 access:
-  # API keys for authentication
+  # API keys for authentication. Inline keys and file-backed keys are additive.
   api-keys:
     - "your-api-key-1"
     - "your-api-key-2"
     - "your-api-key-3"
+  # Optional JSON array of additional keys. Relative paths resolve from this config file's directory.
+  # api-keys-file: "client-api-keys.json"
 
 # Optional credential concurrency and observation contracts.
 

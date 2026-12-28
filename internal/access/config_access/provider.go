@@ -10,24 +10,28 @@ import (
 )
 
 // Register ensures the config-access provider is available to the access manager.
-func Register(cfg *sdkconfig.SDKConfig) {
-	if cfg == nil {
-		sdkaccess.UnregisterProvider(sdkaccess.AccessProviderTypeConfigAPIKey)
-		return
+// Inline keys and keys from the optional external JSON file are additive.
+func Register(cfg *sdkconfig.SDKConfig, configFilePath string) ([]string, error) {
+	keys, err := LoadAPIKeys(cfg, configFilePath)
+	if err != nil {
+		return nil, err
 	}
+	RegisterKeys(keys)
+	return keys, nil
+}
 
-	keys := normalizeKeys(cfg.APIKeys)
+// RegisterKeys publishes an already-loaded set of client API keys.
+func RegisterKeys(keys []string) {
+	keys = normalizeKeys(keys)
 	if len(keys) == 0 {
 		sdkaccess.UnregisterProvider(sdkaccess.AccessProviderTypeConfigAPIKey)
 		return
 	}
-
 	sdkaccess.RegisterProvider(
 		sdkaccess.AccessProviderTypeConfigAPIKey,
 		newProvider(sdkaccess.DefaultAccessProviderName, keys),
 	)
 }
-
 type provider struct {
 	name string
 	keys map[string]struct{}

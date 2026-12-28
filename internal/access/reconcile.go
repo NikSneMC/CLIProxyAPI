@@ -79,13 +79,13 @@ func ReconcileProviders(oldCfg, newCfg *config.Config, existing []sdkaccess.Prov
 // ApplyAccessProviders reconciles the configured access providers against the
 // currently registered providers and updates the manager. It logs a concise
 // summary of the detected changes and returns whether any provider changed.
-func ApplyAccessProviders(manager *sdkaccess.Manager, oldCfg, newCfg *config.Config) (bool, error) {
+func ApplyAccessProviders(manager *sdkaccess.Manager, oldCfg, newCfg *config.Config, keys []string) (bool, error) {
 	if manager == nil || newCfg == nil {
 		return false, nil
 	}
 
 	existing := manager.Providers()
-	configaccess.Register(&newCfg.SDKConfig)
+	configaccess.RegisterKeys(keys)
 	providers, added, updated, removed, err := ReconcileProviders(oldCfg, newCfg, existing)
 	if err != nil {
 		log.Errorf("failed to reconcile request auth providers: %v", err)

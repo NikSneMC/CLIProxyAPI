@@ -1042,3 +1042,18 @@ func TestV8RoutingSessionAffinityRebindOnModelsRoundTrip(t *testing.T) {
 		t.Fatalf("SessionAffinityRebindOnModels = %#v, want %#v", cfg.Routing.SessionAffinityRebindOnModels, want)
 	}
 }
+
+
+func TestV8ExternalAPIKeysFileConfig(t *testing.T) {
+	data := []byte("config-version: 8\naccess:\n  api-keys-file: client-api-keys.json\n")
+	if err := ValidateV8Config(data); err != nil {
+		t.Fatalf("validate external API keys file setting: %v", err)
+	}
+	cfg, err := ParseConfigBytes(data)
+	if err != nil {
+		t.Fatalf("parse external API keys file setting: %v", err)
+	}
+	if cfg.APIKeysFile != "client-api-keys.json" {
+		t.Fatalf("APIKeysFile = %q, want client-api-keys.json", cfg.APIKeysFile)
+	}
+}

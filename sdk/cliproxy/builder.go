@@ -288,7 +288,9 @@ func (b *Builder) Build() (*Service, error) {
 		accessManager = sdkaccess.NewManager()
 	}
 
-	configaccess.Register(&b.cfg.SDKConfig)
+	if _, err := configaccess.Register(&b.cfg.SDKConfig, b.configPath); err != nil {
+		return nil, fmt.Errorf("cliproxy: load client API keys: %w", err)
+	}
 	pluginHost := b.pluginHost
 	if pluginHost == nil {
 		pluginHost = pluginhost.New()

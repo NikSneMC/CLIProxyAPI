@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/access"
+	configaccess "github.com/router-for-me/CLIProxyAPI/v8/internal/access/config_access"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/cache"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/githubauth"
@@ -28,14 +29,24 @@ func (s *Server) applyAccessConfig(oldCfg, newCfg *config.Config) bool {
 	if s == nil || newCfg == nil {
 		return false
 	}
-	if s.tunnelHub != nil {
-		s.tunnelHub.UpdateAllowedAPIKeys(newCfg.APIKeys)
+	keys, err := configaccess.LoadAPIKeys(&newCfg.SDKConfig, s.configFilePath)
+	if err != nil {
+		log.WithError(err).Error("failed to load client API keys")
+		return false
 	}
 	if s.accessManager == nil {
+		configaccess.RegisterKeys(keys)
+		if s.tunnelHub != nil {
+			s.tunnelHub.UpdateAllowedAPIKeys(keys)
+		}
 		return false
 	}
-	if _, err := access.ApplyAccessProviders(s.accessManager, oldCfg, newCfg); err != nil {
+	if _, err = access.ApplyAccessProviders(s.accessManager, oldCfg, newCfg, keys); err != nil {
+		log.WithError(err).Error("failed to apply client API keys")
 		return false
+	}
+	if s.tunnelHub != nil {
+		s.tunnelHub.UpdateAllowedAPIKeys(keys)
 	}
 	return true
 }
