@@ -130,6 +130,96 @@ func TestAPIKeysManagementUsesExternalFileWithoutWritingConfig(t *testing.T) {
 	}
 }
 
+
+func TestConfigV8APIKeysConfigPathUsesExternalStore(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config.yaml")
+	configBytes := []byte("api-keys: [inline-key]\napi-keys-file: client-api-keys.json\n")
+	if err := os.WriteFile(configPath, configBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadConfig(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{cfg: cfg, configFilePath: configPath}
+	reloads := make(chan *config.Config, 1)
+	h.SetConfigReloadHook(func(_ context.Context, next *config.Config) {
+		reloads <- next
+	})
+
+	router := gin.New()
+	router.GET("/v8/management/config/*path", h.ConfigV8)
+	router.PUT("/v8/management/config/*path", h.ConfigV8)
+
+	get := httptest.NewRecorder()
+	router.ServeHTTP(get, httptest.NewRequest(http.MethodGet, "/v8/management/config/access/api-keys", nil))
+	if get.Code != http.StatusOK {
+		t.Fatalf("GET status=%d body=%s", get.Code, get.Body.String())
+	}
+	var got []string
+	if err := json.Unmarshal(get.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, []string{}) {
+		t.Fatalf("initial external keys = %#v, want empty (inline keys must remain separate)", got)
+	}
+	etag := get.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("GET did not return the v8 config ETag")
+	}
+
+	putRequest := httptest.NewRequest(http.MethodPut, "/v8/management/config/access/api-keys", strings.NewReader(`["managed-one", "managed-two"]`))
+	putRequest.Header.Set("If-Match", etag)
+	put := httptest.NewRecorder()
+	router.ServeHTTP(put, putRequest)
+	if put.Code != http.StatusOK {
+		t.Fatalf("PUT status=%d body=%s", put.Code, put.Body.String())
+	}
+	waitForAPIKeysReload(t, reloads)
+
+	keyFile := filepath.Join(dir, "client-api-keys.json")
+	fileKeys, err := configaccess.ReadAPIKeysFile(keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"managed-one", "managed-two"}; !reflect.DeepEqual(fileKeys, want) {
+		t.Fatalf("external keys = %#v, want %#v", fileKeys, want)
+	}
+
+	get = httptest.NewRecorder()
+	router.ServeHTTP(get, httptest.NewRequest(http.MethodGet, "/v8/management/config/access/api-keys", nil))
+	if get.Code != http.StatusOK {
+		t.Fatalf("second GET status=%d body=%s", get.Code, get.Body.String())
+	}
+	got = nil
+	if err := json.Unmarshal(get.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, fileKeys) {
+		t.Fatalf("v8 API returned %#v, want external store %#v", got, fileKeys)
+	}
+
+	afterConfig, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(afterConfig, configBytes) {
+		t.Fatalf("config.yaml changed during v8 external-key CRUD:\nbefore: %s\nafter:  %s", configBytes, afterConfig)
+	}
+	if !reflect.DeepEqual(h.cfg.APIKeys, []string{"inline-key"}) {
+		t.Fatalf("inline keys changed: %#v", h.cfg.APIKeys)
+	}
+	allKeys, err := configaccess.LoadAPIKeys(&h.cfg.SDKConfig, configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"inline-key", "managed-one", "managed-two"}; !reflect.DeepEqual(allKeys, want) {
+		t.Fatalf("runtime keys = %#v, want %#v", allKeys, want)
+	}
+}
+
 func TestConfigV8RejectsInlineAPIKeyWritesWhenExternalStoreConfigured(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	dir := t.TempDir()

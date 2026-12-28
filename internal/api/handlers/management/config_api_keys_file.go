@@ -186,6 +186,65 @@ func (h *Handler) deleteAPIKeysFile(c *gin.Context) bool {
 	return true
 }
 
+
+// serveV8APIKeysConfigPathLocked preserves the v8 config-field contract while
+// routing access.api-keys to the external store when api-keys-file is configured.
+// ConfigV8 holds h.mu and has already checked the config ETag.
+func (h *Handler) serveV8APIKeysConfigPathLocked(c *gin.Context, parts []string, diskHash, serverID string) bool {
+	if len(parts) != 2 || parts[0] != "access" || parts[1] != "api-keys" || c == nil || c.Request == nil {
+		return false
+	}
+	method := c.Request.Method
+	if method != http.MethodGet && method != http.MethodPut {
+		return false
+	}
+
+	path, configured, err := h.apiKeysFilePathLocked()
+	if !configured && err == nil {
+		return false
+	}
+	if err != nil {
+		code := "read_failed"
+		if method == http.MethodPut {
+			code = "write_failed"
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": code, "message": err.Error()})
+		return true
+	}
+
+	c.Header("Cache-Control", "no-store")
+	c.Header("ETag", configV8ETag(diskHash))
+	if method == http.MethodGet {
+		keys, errRead := configaccess.ReadAPIKeysFile(path)
+		if errRead != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "read_failed", "message": errRead.Error()})
+			return true
+		}
+		useConfigServerID(c, serverID)
+		c.JSON(http.StatusOK, keys)
+		return true
+	}
+
+	data, errRead := c.GetRawData()
+	if errRead != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "failed to read body"})
+		return true
+	}
+	var keys []string
+	if errUnmarshal := json.Unmarshal(data, &keys); errUnmarshal != nil {
+		var body struct {
+			Items []string `json:"items"`
+		}
+		if errBody := json.Unmarshal(data, &body); errBody != nil || body.Items == nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body"})
+			return true
+		}
+		keys = body.Items
+	}
+	h.writeAPIKeysFileLocked(c, path, keys)
+	return true
+}
+
 // rejectInlineAPIKeysConfigWriteLocked prevents generic config editors from
 // silently changing the static list while the management API owns the external
 // list. Callers must hold h.mu.

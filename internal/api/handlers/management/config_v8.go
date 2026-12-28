@@ -21,7 +21,8 @@ const ConfigV8ContextKey = "management.config-v8"
 // ConfigV8 serves the persisted configuration using v8 names. GET is a view;
 // only a successful configuration mutation migrates the stored document.
 // GET /config.yaml?raw=true returns the exact stored file bytes without v8
-// layout projection or re-encoding.
+// layout projection or re-encoding. When api-keys-file is configured, GET/PUT
+// /config/access/api-keys operate on that external store instead of config.yaml.
 //
 // Reads return an ETag holding the SHA-256 of the on-disk config bytes.
 // Writes honour an optional If-Match against that token, so a client can
@@ -85,6 +86,9 @@ func (h *Handler) ConfigV8(c *gin.Context) {
 			}
 			h.injectV8APIKeyAuthIndexesLocked(root, data)
 		}
+		if h.serveV8APIKeysConfigPathLocked(c, parts, diskHash, id) {
+			return
+		}
 		value := configV8Node(root, parts)
 		if value == nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
@@ -109,6 +113,9 @@ func (h *Handler) ConfigV8(c *gin.Context) {
 		}
 		useConfigServerID(c, id)
 		c.JSON(http.StatusOK, result)
+		return
+	}
+	if h.serveV8APIKeysConfigPathLocked(c, parts, diskHash, "") {
 		return
 	}
 	var rootUpdate []byte
